@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Johnny Code Gift — Для Славы</title>
+  <style>
+    :root {
+      --bg: #050407;
+      --red: #ff1e42;
+      --cyan: #00f0ff;
+      --gold: #ffd166;
+      --fg: #f3f4f8;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Courier New", monospace;
+    }
+
+    .screen {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      background: radial-gradient(circle at 50% 35%, #1d0711 0%, var(--bg) 72%);
+    }
+
+    canvas#art {
+      position: relative;
+      z-index: 2;
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    canvas#fx {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 3;
+      pointer-events: none;
+    }
+
+    .scan {
+      position: fixed;
+      inset: 0;
+      z-index: 4;
+      pointer-events: none;
+      background: repeating-linear-gradient(
+        to bottom,
+        rgba(255, 255, 255, 0.03) 0px,
+        rgba(255, 255, 255, 0.03) 1px,
+        transparent 2px,
+        transparent 4px
+      );
+    }
+
+    .hud {
+      position: fixed;
+      inset: 0;
+      z-index: 5;
+      pointer-events: none;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 16px;
+      font-size: 11px;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: rgba(243, 244, 248, 0.65);
+    }
+
+    .hud-row {
+      display: flex;
+      justify-content: space-between;
+    }
+
+    .btn {
+      padding: 11px 18px;
+      border: 1px solid var(--red);
+      background: linear-gradient(90deg, rgba(255, 30, 66, 0.32), rgba(0, 240, 255, 0.16));
+      color: #fff;
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      cursor: pointer;
+    }
+
+    .card {
+      position: fixed;
+      left: 50%;
+      bottom: 24px;
+      z-index: 6;
+      width: calc(100% - 32px);
+      max-width: 410px;
+      transform: translateX(-50%) translateY(24px);
+      padding: 16px;
+      border: 1px solid rgba(255, 209, 102, 0.65);
+      background: rgba(9, 7, 14, 0.92);
+      text-align: center;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.6s ease, transform 0.6s ease;
+    }
+
+    .card.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+      pointer-events: auto;
+    }
+
+    .card-title {
+      font-size: 18px;
+      color: var(--gold);
+      margin-bottom: 6px;
+    }
+
+    .card-text {
+      font-size: 13px;
+      margin-bottom: 4px;
+    }
+
+    .card-sign {
+      font-size: 12px;
+      color: var(--cyan);
+      margin-bottom: 12px;
+    }
+  </style>
+</head>
+<body>
+  <div class="screen">
+    <canvas id="art"></canvas>
+  </div>
+  <canvas id="fx"></canvas>
+  <div class="scan"></div>
+
+  <div class="hud">
+    <div class="hud-row">
+      <span>2D_CODE_PORTRAIT</span>
+      <span id="status" style="color: var(--red);">BOOT</span>
+    </div>
+    <div class="hud-row">
+      <span>TARGET: SLAVA</span>
+      <span id="clock">0.0s</span>
+    </div>
+  </div>
+
+  <div class="card" id="card">
+    <div class="card-title">Поздравляю с Новым годом ещё раз!</div>
+    <div class="card-text">ну я вот не зря учился походу...</div>
+    <div class="card-sign">— от Никиты</div>
+    <button class="btn" id="replayBtn">Повторить</button>
+  </div>
+
+  <script>
+    const artCanvas = document.getElementById("art");
+    const artCtx = artCanvas.getContext("2d");
+    const fxCanvas = document.getElementById("fx");
+    const fxCtx = fxCanvas.getContext("2d");
+    const replayBtn = document.getElementById("replayBtn");
+    const card = document.getElementById("card");
+    const statusEl = document.getElementById("status");
+    const clockEl = document.getElementById("clock");
+
+    const IMAGE_SRC = "./johnny.jpg";
+    const COLS = 116;
+    const ROWS = 78;
+    const RAMP = " .:-=+*#%@";
+    const CODE_TOKENS = [
+      "const", "relic", "0x77", "wake()", "burn;", "fn", "samurai",
+      "<>", "{}", "[]", "mov", "eax", "0xff", "async", "silver", "return"
+    ];
+
+    let W = 0, H = 0, dpr = 1;
+    let grid = [];
+    let fallbackGrid = null;
+    let sparks = [];
+    let t0 = performance.now();
+    let rafId = null;
+
+    function clamp01(v) { return Math.max(0, Math.min(1, v)); }
+    function smooth(t) { return t * t * (3 - 2 * t); }
+
+    function resize() {
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      W = Math.max(320, window.innerWidth);
+      H = Math.max(320, window.innerHeight);
+
+      for (const c of [artCanvas, fxCanvas]) {
+        c.width = Math.floor(W * dpr);
+        c.height = Math.floor(H * dpr);
+        c.getContext("2d").setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+    }
+
+    function buildFallbackGrid() {
+      const data = [];
+      for (let r = 0; r < ROWS; r++) {
+        const row = [];
+        for (let c = 0; c < COLS; c++) {
+          const nx = (c / (COLS - 1)) * 2 - 1;
+          const ny = (r / (ROWS - 1)) * 2 - 1.02;
+          const face = (nx * nx) / 0.22 + ((ny + 0.05) * (ny + 0.05)) / 0.34;
+          const hair = ny < 0.35 && Math.abs(nx) < 0.72 + Math.sin(nx * 14) * 0.08;
+          const glasses = Math.abs(ny + 0.12) < 0.12 && Math.abs(Math.abs(nx) - 0.24) < 0.22;
+          let lum = 0;
+          if (glasses) lum = 0.92;
+          else if (face < 1) lum = 0.58;
+          else if (hair) lum = 0.35;
+          row.push({ lum, r: 255, g: 30, b: 66 });
+        }
+        data.push(row);
+      }
+      return data;
+    }
+
+    function sampleImageToGrid(img) {
+      const off = document.createElement("canvas");
+      off.width = COLS;
+      off.height = ROWS;
+      const octx = off.getContext("2d");
+
+      // Вписываем портрет с сохранением пропорций
+      const scale = Math.min(COLS / img.width, ROWS / img.height);
+      const dw = img.width * scale;
+      const dh = img.height * scale;
+      const dx = (COLS - dw) * 0.5;
+      const dy = (ROWS - dh) * 0.5;
+
+      octx.fillStyle = "#000";
+      octx.fillRect(0, 0, COLS, ROWS);
+      octx.drawImage(img, dx, dy, dw, dh);
+
+      const pixels = octx.getImageData(0, 0, COLS, ROWS).data;
+      const nextGrid = [];
+      for (let r = 0; r < ROWS; r++) {
+        const row = [];
+        for (let c = 0; c < COLS; c++) {
+          const i = (r * COLS + c) * 4;
+          const pr = pixels[i];
+          const pg = pixels[i + 1];
+          const pb = pixels[i + 2];
+          const lum = (0.299 * pr + 0.587 * pg + 0.114 * pb) / 255;
+          row.push({ lum, r: pr, g: pg, b: pb });
+        }
+        nextGrid.push(row);
+      }
+      grid = nextGrid;
+    }
+
+    function loadPortrait() {
+      fallbackGrid = buildFallbackGrid();
+      grid = fallbackGrid;
+
+      const img = new Image();
+      img.onload = () => {
+        try {
+          sampleImageToGrid(img);
+        } catch (_) {
+          grid = fallbackGrid;
+        }
+      };
+      img.onerror = () => {
+        grid = fallbackGrid;
+      };
+      img.src = IMAGE_SRC + "?v=" + Date.now();
+    }
+
+    function burst(x, y, n = 44) {
+      const palette = ["#ff1e42", "#00f0ff", "#ffd166", "#ff6b7a"];
+      for (let i = 0; i < n; i++) {
+        const a = (Math.PI * 2 * i) / n + (Math.random() - 0.5) * 0.25;
+        const sp = 1.4 + Math.random() * 4.4;
+        sparks.push({
+          x, y,
+          vx: Math.cos(a) * sp,
+          vy: Math.sin(a) * sp - 0.7,
+          life: 1,
+          decay: 0.012 + Math.random() * 0.016,
+          color: palette[i % palette.length],
+          s: 2 + Math.random() * 2.2
+        });
+      }
+    }
+
+    function frame(now) {
+      const t = (now - t0) / 1000;
+      clockEl.textContent = t.toFixed(1) + "s";
+
+      const revealRows = Math.floor(smooth(clamp01(t / 2.6)) * ROWS);
+      const dissolve = smooth(clamp01((t - 5.4) / 1.9));
+
+      artCtx.fillStyle = "#050407";
+      artCtx.fillRect(0, 0, W, H);
+
+      const cellW = W / COLS;
+      const cellH = H / ROWS;
+      const fontSize = Math.max(5.5, Math.min(cellW * 1.15, cellH * 1.05));
+      artCtx.font = `600 ${fontSize.toFixed(1)}px ui-monospace, monospace`;
+      artCtx.textBaseline = "top";
+
+      const glitchRow = Math.random() < 0.14 + dissolve * 0.25
+        ? Math.floor(Math.random() * ROWS)
+        : -1;
+      const glitchShift = glitchRow >= 0 ? (Math.random() - 0.5) * 28 : 0;
+
+      for (let r = 0; r < revealRows; r++) {
+        const row = grid[r];
+        if (!row) continue;
+        const token = CODE_TOKENS[(r + Math.floor(t * 1.5)) % CODE_TOKENS.length];
+        const y = r * cellH;
+        const shiftX = r === glitchRow ? glitchShift : 0;
+
+        for (let c = 0; c < COLS; c++) {
+          const cell = row[c];
+          if (cell.lum < 0.08) continue;
+          if (dissolve > 0.1 && Math.random() < dissolve * 0.72) continue;
+
+          const idx = Math.min(RAMP.length - 1, Math.floor(cell.lum * RAMP.length));
+          const ch = cell.lum > 0.52
+            ? token[(c + r) % token.length]
+            : RAMP[idx];
+
+          // Подмешиваем исходный неон (красный/бирюза) + золотой акцент к финалу
+          const goldMix = smooth(clamp01((t - 4.6) / 2.2));
+          const cr = Math.round(cell.r * (1 - goldMix * 0.25) + 255 * goldMix * 0.25);
+          const cg = Math.round(cell.g * (1 - goldMix * 0.35) + 209 * goldMix * 0.35);
+          const cb = Math.round(cell.b * (1 - goldMix * 0.45) + 102 * goldMix * 0.25);
+
+          artCtx.fillStyle = `rgba(${cr},${cg},${cb},${Math.min(1, 0.25 + cell.lum * 0.85)})`;
+          artCtx.fillText(ch, c * cellW + shiftX, y);
+        }
+      }
+
+      if (t < 2.6) statusEl.textContent = "COMPILING_PORTRAIT";
+      else if (t < 5.3) statusEl.textContent = "CODE_LOCKED";
+      else statusEl.textContent = "2K27_BURST";
+
+      fxCtx.clearRect(0, 0, W, H);
+      if (t > 4.8 && t < 14.5 && Math.random() < 0.075) {
+        burst(W * (0.18 + Math.random() * 0.64), H * (0.16 + Math.random() * 0.35), 42);
+      }
+
+      for (let i = sparks.length - 1; i >= 0; i--) {
+        const p = sparks[i];
+        p.x += p.vx;
+        p.y += p.vy;
+        p.vy += 0.06;
+        p.life -= p.decay;
+        if (p.life <= 0) {
+          sparks.splice(i, 1);
+          continue;
+        }
+        fxCtx.globalAlpha = p.life;
+        fxCtx.fillStyle = p.color;
+        fxCtx.fillRect(p.x, p.y, p.s, p.s);
+      }
+      fxCtx.globalAlpha = 1;
+
+      if (t >= 6.4) card.classList.add("show");
+      rafId = requestAnimationFrame(frame);
+    }
+
+    function restart() {
+      if (rafId) cancelAnimationFrame(rafId);
+      card.classList.remove("show");
+      sparks = [];
+      t0 = performance.now();
+      rafId = requestAnimationFrame(frame);
+    }
+
+    window.addEventListener("resize", resize);
+    resize();
+    loadPortrait();
+    replayBtn.addEventListener("click", restart);
+    document.addEventListener("pointerdown", (e) => burst(e.clientX, e.clientY, 28));
+
+    restart();
+  </script>
+</body>
+</html>
