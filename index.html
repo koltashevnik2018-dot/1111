@@ -36,7 +36,7 @@
       align-items: center;
       justify-content: center;
       overflow: hidden;
-      background: radial-gradient(circle at 50% 35%, #1d0711 0%, var(--bg) 72%);
+      background: radial-gradient(circle at 50% 35%, #240714 0%, var(--bg) 74%);
     }
 
     canvas#art {
@@ -63,8 +63,8 @@
       pointer-events: none;
       background: repeating-linear-gradient(
         to bottom,
-        rgba(255, 255, 255, 0.03) 0px,
-        rgba(255, 255, 255, 0.03) 1px,
+        rgba(255, 255, 255, 0.035) 0px,
+        rgba(255, 255, 255, 0.035) 1px,
         transparent 2px,
         transparent 4px
       );
@@ -82,7 +82,7 @@
       font-size: 11px;
       letter-spacing: 0.14em;
       text-transform: uppercase;
-      color: rgba(243, 244, 248, 0.65);
+      color: rgba(243, 244, 248, 0.72);
     }
 
     .hud-row {
@@ -93,7 +93,7 @@
     .btn {
       padding: 11px 18px;
       border: 1px solid var(--red);
-      background: linear-gradient(90deg, rgba(255, 30, 66, 0.32), rgba(0, 240, 255, 0.16));
+      background: linear-gradient(90deg, rgba(255, 30, 66, 0.36), rgba(0, 240, 255, 0.18));
       color: #fff;
       font-family: inherit;
       font-size: 12px;
@@ -112,8 +112,8 @@
       max-width: 410px;
       transform: translateX(-50%) translateY(24px);
       padding: 16px;
-      border: 1px solid rgba(255, 209, 102, 0.65);
-      background: rgba(9, 7, 14, 0.92);
+      border: 1px solid rgba(255, 209, 102, 0.75);
+      background: rgba(9, 7, 14, 0.94);
       text-align: center;
       opacity: 0;
       pointer-events: none;
@@ -180,12 +180,15 @@
     const clockEl = document.getElementById("clock");
 
     const IMAGE_SRC = "./johnny.jpg";
-    const COLS = 116;
-    const ROWS = 78;
-    const RAMP = " .:-=+*#%@";
-    const CODE_TOKENS = [
-      "const", "relic", "0x77", "wake()", "burn;", "fn", "samurai",
-      "<>", "{}", "[]", "mov", "eax", "0xff", "async", "silver", "return"
+    const COLS = 136;
+    const ROWS = 88;
+    const RAMP = ".:-=+*#%@$&";
+    const CODE_LINES = [
+      "const relic=0x77;if(wake){burn();}fn samurai(){}",
+      "mov eax,0xff;lea rsi,[rip+silver];async/nightcity;",
+      "let frame=render(2077);return(<>#RELIC</>);",
+      "010101#SILVERHAND::sync();try{boot();}catch(e){}",
+      "struct Cyber{u8 arm;f32 neon;bool shades_on;};"
     ];
 
     let W = 0, H = 0, dpr = 1;
@@ -221,9 +224,9 @@
           const hair = ny < 0.35 && Math.abs(nx) < 0.72 + Math.sin(nx * 14) * 0.08;
           const glasses = Math.abs(ny + 0.12) < 0.12 && Math.abs(Math.abs(nx) - 0.24) < 0.22;
           let lum = 0;
-          if (glasses) lum = 0.92;
-          else if (face < 1) lum = 0.58;
-          else if (hair) lum = 0.35;
+          if (glasses) lum = 0.95;
+          else if (face < 1) lum = 0.65;
+          else if (hair) lum = 0.42;
           row.push({ lum, r: 255, g: 30, b: 66 });
         }
         data.push(row);
@@ -237,7 +240,6 @@
       off.height = ROWS;
       const octx = off.getContext("2d");
 
-      // Вписываем портрет с сохранением пропорций
       const scale = Math.min(COLS / img.width, ROWS / img.height);
       const dw = img.width * scale;
       const dh = img.height * scale;
@@ -249,7 +251,9 @@
       octx.drawImage(img, dx, dy, dw, dh);
 
       const pixels = octx.getImageData(0, 0, COLS, ROWS).data;
-      const nextGrid = [];
+      const raw = [];
+      let maxLum = 0.05;
+
       for (let r = 0; r < ROWS; r++) {
         const row = [];
         for (let c = 0; c < COLS; c++) {
@@ -257,12 +261,29 @@
           const pr = pixels[i];
           const pg = pixels[i + 1];
           const pb = pixels[i + 2];
-          const lum = (0.299 * pr + 0.587 * pg + 0.114 * pb) / 255;
+          let lum = (0.299 * pr + 0.587 * pg + 0.114 * pb) / 255;
+          lum = Math.pow(lum, 0.58);
+          if (lum > maxLum) maxLum = lum;
           row.push({ lum, r: pr, g: pg, b: pb });
         }
-        nextGrid.push(row);
+        raw.push(row);
       }
-      grid = nextGrid;
+
+      // Автонормализация яркости, чтобы тёмный референс не гас
+      const gain = Math.min(1.65, 0.96 / maxLum);
+      grid = raw.map((row) =>
+        row.map((cell) => {
+          const lum = clamp01(cell.lum * gain);
+          // Лёгкий буст неона (лево — краснее, право — бирюзовее, если исходник тусклый)
+          const boost = 0.65 + lum * 0.75;
+          return {
+            lum,
+            r: Math.min(255, Math.round(cell.r * boost + lum * 36)),
+            g: Math.min(255, Math.round(cell.g * boost + lum * 18)),
+            b: Math.min(255, Math.round(cell.b * boost + lum * 42))
+          };
+        })
+      );
     }
 
     function loadPortrait() {
@@ -304,57 +325,56 @@
       const t = (now - t0) / 1000;
       clockEl.textContent = t.toFixed(1) + "s";
 
-      const revealRows = Math.floor(smooth(clamp01(t / 2.6)) * ROWS);
-      const dissolve = smooth(clamp01((t - 5.4) / 1.9));
+      const revealRows = Math.floor(smooth(clamp01(t / 2.4)) * ROWS);
+      const dissolve = smooth(clamp01((t - 5.6) / 1.9));
+      const goldMix = smooth(clamp01((t - 4.7) / 2.2));
 
       artCtx.fillStyle = "#050407";
       artCtx.fillRect(0, 0, W, H);
 
       const cellW = W / COLS;
       const cellH = H / ROWS;
-      const fontSize = Math.max(5.5, Math.min(cellW * 1.15, cellH * 1.05));
+      const fontSize = Math.max(6, Math.min(cellW * 1.25, cellH * 1.12));
       artCtx.font = `600 ${fontSize.toFixed(1)}px ui-monospace, monospace`;
       artCtx.textBaseline = "top";
 
       const glitchRow = Math.random() < 0.14 + dissolve * 0.25
         ? Math.floor(Math.random() * ROWS)
         : -1;
-      const glitchShift = glitchRow >= 0 ? (Math.random() - 0.5) * 28 : 0;
+      const glitchShift = glitchRow >= 0 ? (Math.random() - 0.5) * 26 : 0;
 
       for (let r = 0; r < revealRows; r++) {
         const row = grid[r];
         if (!row) continue;
-        const token = CODE_TOKENS[(r + Math.floor(t * 1.5)) % CODE_TOKENS.length];
+        const line = CODE_LINES[(r + Math.floor(t * 1.2)) % CODE_LINES.length];
         const y = r * cellH;
         const shiftX = r === glitchRow ? glitchShift : 0;
 
         for (let c = 0; c < COLS; c++) {
           const cell = row[c];
-          if (cell.lum < 0.08) continue;
-          if (dissolve > 0.1 && Math.random() < dissolve * 0.72) continue;
+          if (cell.lum < 0.05) continue;
+          if (dissolve > 0.12 && Math.random() < dissolve * 0.68) continue;
 
-          const idx = Math.min(RAMP.length - 1, Math.floor(cell.lum * RAMP.length));
-          const ch = cell.lum > 0.52
-            ? token[(c + r) % token.length]
-            : RAMP[idx];
+          const ch = cell.lum > 0.34
+            ? line[(c + r * 3) % line.length]
+            : RAMP[Math.min(RAMP.length - 1, Math.floor(cell.lum * RAMP.length))];
 
-          // Подмешиваем исходный неон (красный/бирюза) + золотой акцент к финалу
-          const goldMix = smooth(clamp01((t - 4.6) / 2.2));
           const cr = Math.round(cell.r * (1 - goldMix * 0.25) + 255 * goldMix * 0.25);
           const cg = Math.round(cell.g * (1 - goldMix * 0.35) + 209 * goldMix * 0.35);
           const cb = Math.round(cell.b * (1 - goldMix * 0.45) + 102 * goldMix * 0.25);
 
-          artCtx.fillStyle = `rgba(${cr},${cg},${cb},${Math.min(1, 0.25 + cell.lum * 0.85)})`;
+          const alpha = clamp01(0.42 + cell.lum * 0.68);
+          artCtx.fillStyle = `rgba(${cr},${cg},${cb},${alpha.toFixed(2)})`;
           artCtx.fillText(ch, c * cellW + shiftX, y);
         }
       }
 
-      if (t < 2.6) statusEl.textContent = "COMPILING_PORTRAIT";
-      else if (t < 5.3) statusEl.textContent = "CODE_LOCKED";
+      if (t < 2.4) statusEl.textContent = "COMPILING_PORTRAIT";
+      else if (t < 5.5) statusEl.textContent = "CODE_LOCKED";
       else statusEl.textContent = "2K27_BURST";
 
       fxCtx.clearRect(0, 0, W, H);
-      if (t > 4.8 && t < 14.5 && Math.random() < 0.075) {
+      if (t > 4.9 && t < 14.5 && Math.random() < 0.075) {
         burst(W * (0.18 + Math.random() * 0.64), H * (0.16 + Math.random() * 0.35), 42);
       }
 
@@ -374,7 +394,7 @@
       }
       fxCtx.globalAlpha = 1;
 
-      if (t >= 6.4) card.classList.add("show");
+      if (t >= 6.5) card.classList.add("show");
       rafId = requestAnimationFrame(frame);
     }
 
